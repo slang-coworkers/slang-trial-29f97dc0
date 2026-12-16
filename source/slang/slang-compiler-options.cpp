@@ -592,6 +592,45 @@ void CompilerOptionSet::addCapabilityAtom(CapabilityName cap)
     add(CompilerOptionName::Capability, cap);
 }
 
+// Consider a session created with the NVRTC argument `--gpu-architecture=compute_86`, and a
+// program linked through `linkWithOptions` with the NVRTC argument `--fmad=false`. `TargetProgram`
+// merges the program's options with the target's, which inherit the session's, and NVRTC must
+// receive both arguments: the link-time argument says nothing about the architecture, so it must
+// not discard the session's choice. A `DownstreamArgs` entry is therefore not keyed by its tool
+// name the way a macro definition is keyed by its name. We keep the entries of both levels, the
+// less specific level's first, and `getDownstreamArgs("nvrtc")` returns
+// `--gpu-architecture=compute_86 --fmad=false`. For a tool where a later argument overrides an
+// earlier one, the more specific level takes precedence. Slang does not interpret the arguments,
+// so it leaves a conflict between two levels to the tool; NVRTC, for example, rejects `--fmad` or
+// an architecture that is given twice.
+//
+// The same entry often reaches a merge from both sides. A module's own option set is a copy of the
+// session's, so when a module is compiled as a program its session entries come both from the
+// module and from the target; and the end-to-end compile request inherits the session's options
+// into each target more than once. We therefore merge the entries as a set, as `add` does for the
+// other multi-valued options: an entry equal to one already present (same tool and same argument
+// list) is forwarded once, at its less specific position. The merge is then idempotent, and the
+// session's entries stay ahead of the target's on every path.
+List<CompilerOptionValue> CompilerOptionSet::composeDownstreamArgs(
+    ConstArrayView<CompilerOptionValue> lessSpecific,
+    ConstArrayView<CompilerOptionValue> moreSpecific)
+{
+    List<CompilerOptionValue> result;
+    result.addRange(lessSpecific.getBuffer(), lessSpecific.getCount());
+    for (auto& entry : moreSpecific)
+    {
+        Index repeatIndex = lessSpecific.findFirstIndex(
+            [&](const CompilerOptionValue& lessSpecificEntry)
+            {
+                return lessSpecificEntry.stringValue == entry.stringValue &&
+                       lessSpecificEntry.stringValue2 == entry.stringValue2;
+            });
+        if (repeatIndex == -1)
+            result.add(entry);
+    }
+    return result;
+}
+
 // Return the downstream-tool arguments for `downstreamToolName`, concatenating the serialized
 // argument list of every stored `DownstreamArgs` entry that targets that tool, in the order the
 // entries appear.
