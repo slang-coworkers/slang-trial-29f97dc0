@@ -172,24 +172,38 @@ struct CompilerOptionSet
         options[name] = List<CompilerOptionValue>{value};
     }
 
-    // Copy settings from other, and replace the current setting.
+    /// Return the `DownstreamArgs` entries that result from layering the entries of a more
+    /// specific option set (such as a target's, or a program's link-time options) over those of a
+    /// less specific one (such as the session's): every `lessSpecific` entry, followed by every
+    /// `moreSpecific` entry that does not repeat one of them exactly.
+    static List<CompilerOptionValue> composeDownstreamArgs(
+        ConstArrayView<CompilerOptionValue> lessSpecific,
+        ConstArrayView<CompilerOptionValue> moreSpecific);
+
+    // Copy settings from other, and replace the current setting. `DownstreamArgs` entries are
+    // composed with the current ones instead, with `other` as the more specific level.
     void overrideWith(const CompilerOptionSet& other)
     {
         for (auto& kv : other.options)
         {
-            if (allowDuplicate(kv.key))
+            if (kv.key == CompilerOptionName::DownstreamArgs)
+                set(kv.key, composeDownstreamArgs(getArray(kv.key), kv.value.getArrayView()));
+            else if (allowDuplicate(kv.key))
                 add(kv.key, kv.value, true);
             else
                 set(kv.key, kv.value);
         }
     }
 
-    // Copy settings from other, but do not replace the current setting
+    // Copy settings from other, but do not replace the current setting. `DownstreamArgs` entries
+    // are composed with the current ones instead, with `other` as the less specific level.
     void inheritFrom(const CompilerOptionSet& other)
     {
         for (auto& kv : other.options)
         {
-            if (allowDuplicate(kv.key))
+            if (kv.key == CompilerOptionName::DownstreamArgs)
+                set(kv.key, composeDownstreamArgs(kv.value.getArrayView(), getArray(kv.key)));
+            else if (allowDuplicate(kv.key))
                 add(kv.key, kv.value, false);
             else
             {
